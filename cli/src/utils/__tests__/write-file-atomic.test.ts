@@ -192,7 +192,48 @@ describe('writeFileAtomic durability ordering', () => {
       renameSpy.mockRestore()
     }
 
-    expect(order).toEqual(['fsync', 'rename'])
+    expect(order).toEqual(['fsync', 'rename', 'fsync'])
+    expect(fs.readFileSync(target, 'utf8')).toBe('{"a":1}')
+  })
+})
+
+describe('writeFileAtomicAsync durability ordering', () => {
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'codebuff-atomic-'))
+  })
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  test('opens and flushes the parent directory after the rename', async () => {
+    const target = path.join(tempDir, 'out.json')
+    const order: string[] = []
+    const realOpen = fs.promises.open.bind(fs.promises)
+    const openSpy = spyOn(fs.promises, 'open').mockImplementation(
+      async (filePath, flags) => {
+        const handle = await realOpen(filePath as fs.PathLike, flags as string)
+        order.push(
+          String(filePath) === path.dirname(target) ? 'open-dir' : 'open-temp',
+        )
+        return handle
+      },
+    )
+    const realRename = fs.promises.rename.bind(fs.promises)
+    const renameSpy = spyOn(fs.promises, 'rename').mockImplementation(
+      async (from, to) => {
+        order.push('rename')
+        return realRename(from, to)
+      },
+    )
+    try {
+      await writeFileAtomicAsync(target, '{"a":1}')
+    } finally {
+      openSpy.mockRestore()
+      renameSpy.mockRestore()
+    }
+
+    expect(order).toEqual(['open-temp', 'rename', 'open-dir'])
     expect(fs.readFileSync(target, 'utf8')).toBe('{"a":1}')
   })
 })
